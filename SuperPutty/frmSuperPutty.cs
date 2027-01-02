@@ -1912,17 +1912,21 @@ namespace SuperPutty
                 if (scriptlines.Length > 0 
                     && e.IsSPSL)
                 {
+                    List<ctlPuttyPanel> targets = GetSelectedCommandTargetPanels();
+                    List<SessionData> targetSessions = new List<SessionData>(targets.Count);
+                    List<int> targetHandles = new List<int>(targets.Count);
+                    foreach (ctlPuttyPanel panel in targets)
+                    {
+                        targetSessions.Add(panel.Session);
+                        targetHandles.Add(panel.AppPanel.AppWindowHandle.ToInt32());
+                    }
+
                     new Thread(delegate()
                     {
-                        foreach (string line in scriptlines)
+                        SPSL.ExecuteLines(scriptlines, targetSessions, (index, command) =>
                         {
-                            CommandData command;                                                                                    
-                            SPSL.TryParseScriptLine(line, out command);
-                            if (command != null)
-                            {
-                                TrySendCommandsFromToolbar(command, false);
-                            }
-                        }
+                            command.SendToTerminal(targetHandles[index]);
+                        });
                     }).Start();
                 }
                 else // Not a spsl script

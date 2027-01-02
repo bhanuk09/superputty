@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using NUnit.Framework;
 using SuperPutty.Data;
 using SuperPutty.Utils;
@@ -83,6 +84,118 @@ namespace SuperPuttyUnitTests
             Assert.AreNotSame(templated, resolved);
             Assert.AreEqual("echo 10.0.0.5", resolved.Command);
             Assert.AreEqual("echo <%Var(Session.Host)%>", templated.Command);
+        }
+
+        [Test]
+        public void EvaluateCondition_OperatorsAndLogicalCombinators()
+        {
+            SessionData session = CreateSession("web--oracle--db");
+
+            Assert.IsTrue(SPSL.EvaluateCondition("<%Var(Session.Name.Split(--)[2])%> == db", session));
+            Assert.IsTrue(SPSL.EvaluateCondition("<%Var(Session.Name.Split(--)[1])%> != nosudo", session));
+            Assert.IsTrue(SPSL.EvaluateCondition("<%Var(Session.Name.Split(--)[1])%> IN (oracle, postgres)", session));
+            Assert.IsTrue(SPSL.EvaluateCondition("<%Var(Session.Name.Split(--)[1])%> NOT IN (nosudo, none, na)", session));
+            Assert.IsTrue(SPSL.EvaluateCondition("<%Var(Session.Name)%> CONTAINS \"oracle\"", session));
+            Assert.IsTrue(SPSL.EvaluateCondition("<%Var(Session.Name)%> NOT CONTAINS nosudo", session));
+            Assert.IsTrue(SPSL.EvaluateCondition("<%Var(Session.Name.Split(--)[1])%> == oracle AND <%Var(Session.Name.Split(--)[2])%> == db", session));
+            Assert.IsTrue(SPSL.EvaluateCondition("<%Var(Session.Name.Split(--)[1])%> == mysql OR <%Var(Session.Name.Split(--)[2])%> == db", session));
+            Assert.IsFalse(SPSL.EvaluateCondition("<%Var(Session.Name.Split(--)[1])%> == mysql AND <%Var(Session.Name.Split(--)[2])%> == db", session));
+        }
+
+        [Test]
+        public void EvaluateCondition_HandlesAndOrInSessionValuesAndCommasInInList()
+        {
+            SessionData session = CreateSession("dev AND prod OR qa", host: "a,b");
+
+            Assert.IsTrue(SPSL.EvaluateCondition("<%Var(Session.Name)%> CONTAINS \"AND\"", session));
+            Assert.IsTrue(SPSL.EvaluateCondition("<%Var(Session.Name)%> == \"dev AND prod OR qa\"", session));
+            Assert.IsTrue(SPSL.EvaluateCondition("<%Var(Session.Host)%> IN (\"a,b\", \"c\")", session));
+            Assert.IsFalse(SPSL.EvaluateCondition("<%Var(Session.Host)%> IN (\"a\", \"b\")", session));
+        }
+
+        [Test]
+        public void ExecuteLines_IfElifElseAndNestedIf()
+        {
+            string[] script =
+            {
+                "#!/bin/spsl",
+                "# comment",
+                "IF <%Var(Session.Name.Split(--)[1])%> == oracle",
+                "  SENDLINE sudo su - oracle",
+                "  IF(<%Var(Session.Name.Split(--)[2])%> == db)",
+                "    SENDLINE echo db",
+                "  ENDIF",
+                "ELIF <%Var(Session.Name.Split(--)[1])%> == app",
+                "  SENDLINE sudo su - app",
+                "ELSE",
+                "  SENDLINE echo other",
+                "ENDIF"
+            };
+
+            List<string> sent = new List<string>();
+            SPSL.ExecuteLines(script, CreateSession("host1--oracle--db"), cmd => sent.Add(cmd.Command));
+            CollectionAssert.AreEqual(new[] { "sudo su - oracle", "echo db" }, sent);
+
+            sent.Clear();
+            SPSL.ExecuteLines(script, CreateSession("host2--app--web"), cmd => sent.Add(cmd.Command));
+            CollectionAssert.AreEqual(new[] { "sudo su - app" }, sent);
+
+            sent.Clear();
+            SPSL.ExecuteLines(script, CreateSession("host3--other--web"), cmd => sent.Add(cmd.Command));
+            CollectionAssert.AreEqual(new[] { "echo other" }, sent);
+        }
+
+        [Test]
+        public void ExecuteLines_MultiSessionExecutesLineByLineWithPerSessionBranching()
+        {
+            string[] script =
+            {
+                "#!/bin/spsl",
+                "SENDLINE echo start <%Var(Session.Name)%>",
+                "IF <%Var(Session.Name)%> CONTAINS db",
+                "  SENDLINE echo db-only",
+                "ELSE",
+                "  SENDLINE echo non-db",
+                "ENDIF",
+                "SENDLINE echo end"
+            };
+
+            List<SessionData> sessions = new List<SessionData>
+            {
+                CreateSession("s1-db"),
+                CreateSession("s2-app")
+            };
+
+            List<string> trace = new List<string>();
+            SPSL.ExecuteLines(script, sessions, (idx, cmd) => trace.Add(idx + ":" + cmd.Command));
+
+            CollectionAssert.AreEqual(
+                new[]
+                {
+                    "0:echo start s1-db",
+                    "1:echo start s2-app",
+                    "0:echo db-only",
+                    "1:echo non-db",
+                    "0:echo end",
+                    "1:echo end"
+                },
+                trace);
+        }
+
+        [Test]
+        public void ExecuteLines_UnmatchedDirectivesDoNotThrow()
+        {
+            string[] script =
+            {
+                "ELSE",
+                "ENDIF",
+                "IF <%Var(Session.Name)%> == test",
+                "  SENDLINE echo ok"
+            };
+
+            List<string> sent = new List<string>();
+            SPSL.ExecuteLines(script, CreateSession("test"), cmd => sent.Add(cmd.Command));
+            CollectionAssert.AreEqual(new[] { "echo ok" }, sent);
         }
     }
 }
