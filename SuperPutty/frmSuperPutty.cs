@@ -1204,6 +1204,35 @@ namespace SuperPutty
             return TrySendCommandsFromToolbar(new CommandData(this.tsSendCommandCombo.Text), saveHistory);
         }
 
+        /// <summary>Return open PuTTY panels matching the current icon group and document selector filters.</summary>
+        private List<ctlPuttyPanel> GetSelectedCommandTargetPanels()
+        {
+            List<ctlPuttyPanel> targets = new List<ctlPuttyPanel>();
+            if (this.DockPanel == null || this.DockPanel.Contents.Count == 0)
+            {
+                return targets;
+            }
+
+            foreach (IDockContent doc in VisualOrderTabSwitchStrategy.GetDocuments(this.DockPanel))
+            {
+                ctlPuttyPanel panel = doc as ctlPuttyPanel;
+                if (panel == null)
+                {
+                    continue;
+                }
+                if (this.toolStripButtonChooseIconGroup.ImageKey != "" && this.toolStripButtonChooseIconGroup.ImageKey != "stop" && (panel.Session.ImageKey == "" || panel.Session.ImageKey != this.toolStripButtonChooseIconGroup.ImageKey))
+                {
+                    continue;
+                }
+                if (this.sendCommandsDocumentSelector.IsDocumentSelected(panel))
+                {
+                    targets.Add(panel);
+                }
+            }
+
+            return targets;
+        }
+
         /// <summary>Send commands to open sessions</summary>
         /// <param name="command">The <seealso cref="CommandData"/> object containing text and or keyboard commands</param>
         /// <param name="saveHistory">If True, save the history in the command toolbar combobox</param>
@@ -1214,27 +1243,16 @@ namespace SuperPutty
 
             if(this.DockPanel.Contents.Count > 0)
             {
-                foreach (IDockContent doc in VisualOrderTabSwitchStrategy.GetDocuments(this.DockPanel))
+                foreach (ctlPuttyPanel panel in GetSelectedCommandTargetPanels())
                 {
-                    if (doc is ctlPuttyPanel)
-                    {
-                        ctlPuttyPanel panel = doc as ctlPuttyPanel;
-                        if (this.toolStripButtonChooseIconGroup.ImageKey != "" && this.toolStripButtonChooseIconGroup.ImageKey != "stop" && (panel.Session.ImageKey == "" || panel.Session.ImageKey != this.toolStripButtonChooseIconGroup.ImageKey))
-                        {
-                            continue;
-                        }
-                        if (this.sendCommandsDocumentSelector.IsDocumentSelected(panel))
-                        {
-                            System.IntPtr hPtr = panel.AppPanel.AppWindowHandle;
-                            int handle = hPtr.ToInt32();
-                            //Log.InfoFormat("SendCommand: session={0}, command=[{1}], handle={2}", panel.Session.SessionId, command, handle);
+                    System.IntPtr hPtr = panel.AppPanel.AppWindowHandle;
+                    int handle = hPtr.ToInt32();
+                    //Log.InfoFormat("SendCommand: session={0}, command=[{1}], handle={2}", panel.Session.SessionId, command, handle);
 
-                            command.WithResolvedVariables(panel.Session).SendToTerminal(handle);
+                    command.WithResolvedVariables(panel.Session).SendToTerminal(handle);
 
-                            sent++;                 
-                        }
-                    }
-                }                 
+                    sent++;
+                }
 
                 if (sent > 0)
                 {
